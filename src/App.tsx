@@ -23,6 +23,7 @@ import {
   CheckCheck,
   Mic,
   Phone,
+  Video,
   ArrowUpRight,
   Sparkles,
 } from "lucide-react";
@@ -32,6 +33,7 @@ import { CallDock, useVoiceCalls } from "./voice-call";
 import { EmojiPicker, insertEmoji } from "./emoji-picker";
 import { StatusTray } from "./statuses";
 import { ThemeSettings, ThemeSwitch } from "./theme";
+import { SoundSettings, useSounds } from "./sounds";
 import {
   mergeMessages,
   titleOf,
@@ -450,10 +452,12 @@ function ChatApp({
     bottom = useRef<HTMLDivElement>(null),
     messageInput = useRef<HTMLTextAreaElement>(null),
     typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
-    lastTypingSent = useRef(0);
+    lastTypingSent = useRef(0),
+    alertedMessages = useRef(new Set<string>());
   const current = conversations.find((c) => c.id === selected);
   const voice = useVoiceRecorder(selected, setError);
-  const calls = useVoiceCalls(liveSocket, selected, setError);
+  const { controller: sounds } = useSounds();
+  const calls = useVoiceCalls(liveSocket, selected, me.id, sounds, setError);
   const refresh = async () => {
     setConversations(await api<Conversation[]>("/conversations"));
   };
@@ -533,6 +537,12 @@ function ChatApp({
     );
     s.on("profile:updated", () => void refresh().catch(() => {}));
     s.on("message:new", (m: Message) => {
+      if (m.senderId !== me.id && !alertedMessages.current.has(m.id)) {
+        alertedMessages.current.add(m.id);
+        if (alertedMessages.current.size > 500)
+          alertedMessages.current.delete(alertedMessages.current.values().next().value!);
+        sounds.pop();
+      }
       if (selectedRef.current === m.conversationId)
         setMessages((old) => mergeMessages(old, [m]));
       void refresh().catch(() => {});
@@ -803,14 +813,16 @@ function ChatApp({
                 </p>
               </div>
               <div className="chat-header-actions ml-auto flex shrink-0 items-center gap-1">
-                <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label={calls.available?.active ? "Join voice call" : "Start voice call"}
-                  title={calls.available?.active ? "Join voice call" : "Start voice call"}
+                {calls.available?.active && calls.available.callId ? <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label={`Join ${calls.available.media === "video" ? "video" : "voice"} call`}
+                  title={`Join ${calls.available.media === "video" ? "video" : "voice"} call`}
                   disabled={!connected || current.blocked || !!calls.session}
-                  onClick={() => {
-                    if (calls.available?.active && calls.available.callId)
-                      void calls.join(current.id, calls.available.callId);
-                    else void calls.start(current.id);
-                  }}><Phone size={19} /></button>
+                  onClick={() => void calls.join(current.id, calls.available!.callId!, calls.available!.media || "audio")}>
+                  {calls.available.media === "video" ? <Video size={19} /> : <Phone size={19} />}</button> : <>
+                  <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label="Start voice call" title="Start voice call"
+                    disabled={!connected || current.blocked || !!calls.session} onClick={() => void calls.start(current.id, "audio")}><Phone size={19} /></button>
+                  <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label="Start video call" title="Start video call"
+                    disabled={!connected || current.blocked || !!calls.session} onClick={() => void calls.start(current.id, "video")}><Video size={19} /></button>
+                </>}
                 <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label="Conversation members" title="Conversation members" onClick={() => setModal("settings")}><Users size={19} /></button>
                 <button className="icon inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--muted-strong)] transition-colors hover:bg-soft hover:text-ink" aria-label="Delete conversation for me" title="Delete conversation for me"
                   onClick={() => {
@@ -1244,6 +1256,7 @@ function SettingsPanel({
   return (
     <Modal title="Your profile & privacy" close={close}>
       <ThemeSettings />
+      <SoundSettings />
       <form
         onSubmit={async (e) => {
           e.preventDefault();

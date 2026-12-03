@@ -87,7 +87,7 @@ test("conversation controls stay reachable across narrow, tablet and wide layout
       await page.emulateMedia({ colorScheme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
       await noOverflow(page);
-      for (const name of ["Start voice call", "Conversation members", "Delete conversation for me", "Choose emoji", "Record voice note"]) {
+      for (const name of ["Start voice call", "Start video call", "Conversation members", "Delete conversation for me", "Choose emoji", "Record voice note"]) {
         const control = page.getByRole("button", { name, exact: true });
         await expect(control).toBeVisible();
         const box = await control.boundingBox();

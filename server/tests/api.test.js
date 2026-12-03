@@ -402,6 +402,45 @@ test("group call signaling stays inside membership and ends on blocking", async 
     await local.dispose();
   }
 });
+test("video calls validate media, authorize members and dismiss invites across a user's devices", async () => {
+  const local = await fixture();
+  await new Promise((resolve) => local.server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + local.server.address().port;
+  const http = request(local.app);
+  const act = (method, path, user) => http[method]("/api" + path).set("Authorization", "Bearer " + user);
+  for (const user of ["alice", "bob", "eve", "moderator"]) await act("get", "/me", user).expect(200);
+  const group = (await act("post", "/conversations", "alice")
+    .send({ kind: "group", title: "Video room", memberIds: ["bob", "eve"] }).expect(201)).body;
+  const sockets = ["alice", "bob", "bob", "moderator"].map((user) =>
+    io(url, { auth: { token: user }, transports: ["websocket"], autoConnect: false }));
+  try {
+    await Promise.all(sockets.map((s) => new Promise((resolve, reject) => {
+      s.once("connect", resolve); s.once("connect_error", reject); s.connect();
+    })));
+    const [alice, bob, bobOther, outsider] = sockets;
+    assert.equal((await alice.timeout(3000).emitWithAck("call:start", { conversationId: group.id, media: "screen" })).status, 400);
+    assert.equal((await outsider.timeout(3000).emitWithAck("call:start", { conversationId: group.id, media: "video" })).status, 404);
+    const invites = [bob, bobOther].map((s) => new Promise((resolve) => s.once("call:invite", resolve)));
+    const started = await alice.timeout(3000).emitWithAck("call:start", { conversationId: group.id, media: "video" });
+    assert.equal(started.value.media, "video");
+    assert.equal((await Promise.all(invites))[1].media, "video");
+    assert.equal((await act("get", `/conversations/${group.id}/call`, "alice").expect(200)).body.media, "video");
+    assert.equal((await outsider.timeout(3000).emitWithAck("call:join", { conversationId: group.id, callId: started.value.callId })).status, 404);
+    const dismissed = new Promise((resolve) => bobOther.once("call:dismissed", resolve));
+    assert.equal((await bob.timeout(3000).emitWithAck("call:decline", { conversationId: group.id, callId: started.value.callId })).ok, true);
+    assert.equal((await dismissed).callId, started.value.callId);
+    const joined = await bob.timeout(3000).emitWithAck("call:join", { conversationId: group.id, callId: started.value.callId });
+    assert.equal(joined.value.media, "video");
+    assert.deepEqual(joined.value.peers, ["alice"]);
+    await bob.timeout(3000).emitWithAck("call:leave", { callId: started.value.callId });
+    await alice.timeout(3000).emitWithAck("call:leave", { callId: started.value.callId });
+    const defaultCall = await alice.timeout(3000).emitWithAck("call:start", { conversationId: group.id });
+    assert.equal(defaultCall.value.media, "audio");
+  } finally {
+    sockets.forEach((s) => s.disconnect());
+    await local.dispose();
+  }
+});
 test("real-time delivery, typing, nonmember isolation and logout revocation", async () => {
   await new Promise((resolve) => f.server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + f.server.address().port;

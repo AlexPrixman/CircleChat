@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { fail, uuid } from "./validation.js";
 
-// A single Render instance owns signaling and presence. Audio goes directly between
-// members over WebRTC; no audio passes through Socket.IO or this process.
+// A single Render instance owns signaling and presence. Media goes directly between
+// members over WebRTC; no call audio or video passes through this process.
 export class VoiceCalls {
   constructor(chat, io) {
     this.chat = chat;
@@ -12,9 +12,9 @@ export class VoiceCalls {
   state(id) {
     const call = this.active.get(id);
     return call
-      ? { conversationId: id, callId: call.id, initiatorId: call.initiatorId,
+      ? { conversationId: id, callId: call.id, initiatorId: call.initiatorId, media: call.media,
           participants: [...call.participants.keys()], active: true }
-      : { conversationId: id, callId: null, initiatorId: null, participants: [], active: false };
+      : { conversationId: id, callId: null, initiatorId: null, media: null, participants: [], active: false };
   }
   async notify(id) {
     for (const user of await this.chat.recipients(id))
@@ -42,14 +42,15 @@ export class VoiceCalls {
       });
     void this.notify(call.conversationId).catch(() => {});
   }
-  async start(socket, conversationId) {
+  async start(socket, conversationId, media = "audio") {
     const conversation = await this.chat.membership(conversationId, socket.data.actor.id);
+    if (media !== "audio" && media !== "video") fail(400, "Invalid call type");
     if (await this.chat.blocked(conversationId, socket.data.actor.id))
       fail(403, "Messaging is unavailable because a participant is blocked");
-    if (this.active.has(conversationId)) fail(409, "A voice call is already active");
+    if (this.active.has(conversationId)) fail(409, "A call is already active");
     if (this.busy(socket.data.actor.id)) fail(409, "Finish your current call first");
     const call = {
-      id: randomUUID(), conversationId, kind: conversation.kind, initiatorId: socket.data.actor.id,
+      id: randomUUID(), conversationId, kind: conversation.kind, media, initiatorId: socket.data.actor.id,
       participants: new Map([[socket.data.actor.id, { socketId: socket.id }]]),
       timer: null, lifetime: null,
     };
@@ -60,7 +61,7 @@ export class VoiceCalls {
     for (const recipient of await this.chat.recipients(conversationId))
       if (recipient !== socket.data.actor.id)
         this.io.to("user:" + recipient).emit("call:invite", {
-          callId: call.id, conversationId,
+          callId: call.id, conversationId, media: call.media,
           from: { id: socket.data.actor.id, name: socket.data.actor.name },
         });
     await this.notify(conversationId);
@@ -131,6 +132,8 @@ export class VoiceCalls {
     const call = this.active.get(conversationId);
     if (!call || call.id !== callId) return;
     if (call.participants.has(socket.data.actor.id)) return;
+    // Stop the invite on the declining member's other signed-in devices too.
+    this.io.to("user:" + socket.data.actor.id).emit("call:dismissed", { callId, conversationId });
     const initiator = call.participants.get(call.initiatorId);
     if (initiator) this.io.to(initiator.socketId).emit("call:declined", {
       callId, conversationId, userId: socket.data.actor.id,
@@ -157,7 +160,7 @@ export class VoiceCalls {
       try { ack({ ok: true, value: await job(body || {}) }); }
       catch (e) { ack({ ok: false, status: e.status || 500, error: e.status ? e.message : "Call unavailable. Please retry" }); }
     };
-    socket.on("call:start", acked(async (body) => this.start(socket, body.conversationId)));
+    socket.on("call:start", acked(async (body) => this.start(socket, body.conversationId, body.media)));
     socket.on("call:join", acked(async (body) => this.join(socket, body.conversationId, body.callId)));
     socket.on("call:signal", acked(async (body) => this.signal(socket, body)));
     socket.on("call:decline", acked(async (body) => this.decline(socket, body.conversationId, body.callId)));

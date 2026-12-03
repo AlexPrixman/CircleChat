@@ -7,7 +7,7 @@ export default defineConfig({
   expect: { timeout: 10000 },
   use: {
     baseURL: "http://localhost:4173",
-    permissions: ["microphone"],
+    permissions: ["microphone", "camera"],
     launchOptions: {
       ...(process.env.CIRCLECHAT_CHROME_PATH ? { executablePath: process.env.CIRCLECHAT_CHROME_PATH } : {}),
       args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
@@ -23,5 +23,7 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     { name: "mobile", use: { ...devices["Pixel 7"] } },
+    // Real WebKit engine with an iPhone-sized viewport; hardware iOS testing is still required.
+    { name: "webkit-mobile", testMatch: /sound-webkit\.spec\.ts/, use: { ...devices["iPhone 13"], permissions: [], launchOptions: {} } },
   ],
 });

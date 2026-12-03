@@ -86,6 +86,8 @@ const runtime = createApp(
     publicUrl: "http://localhost:4173",
     authUrl: "",
     moderatorId: "",
+    // Browser tests run peers on one host and must not rely on a public STUN server.
+    iceServers: [],
   },
   {
     authTestRouter: router,

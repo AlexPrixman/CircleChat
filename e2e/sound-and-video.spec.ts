@@ -69,9 +69,11 @@ test("incoming messages pop once, video calls ring and connect, and media stops 
 
     await page.getByRole("button", { name: "Start video call" }).click();
     await expect(other.getByRole("region", { name: "Video call" })).toContainText("Incoming video call");
+    await expect.poll(() => soundCount(page, "start", true)).toBe(1);
     await expect.poll(() => soundCount(other, "start", true)).toBe(1);
     await other.getByRole("button", { name: "Join call" }).click();
     await expect.poll(() => soundCount(other, "stop", true)).toBe(1);
+    await expect.poll(() => soundCount(page, "stop", true)).toBe(1);
     await expect(page.getByRole("region", { name: "Video call" })).toContainText("2 in call");
     await expect(page.getByLabel("Your camera preview")).toBeVisible();
     await expect(other.getByLabel("Your camera preview")).toBeVisible();
@@ -106,6 +108,7 @@ test("incoming messages pop once, video calls ring and connect, and media stops 
 
 test("alert mute persists, and enabling it during a voice invite rings until declined", async ({ page, browser }, info) => {
   test.setTimeout(90000);
+  await instrumentAudio(page.context());
   const context = await browser.newContext(info.project.use);
   await instrumentAudio(context);
   const other = await context.newPage();
@@ -132,6 +135,7 @@ test("alert mute persists, and enabling it during a voice invite rings until dec
     expect(await soundCount(other, "start", false)).toBe(0);
     await page.getByRole("button", { name: "Start voice call" }).click();
     await expect(other.getByRole("region", { name: "Voice call" })).toContainText("Incoming voice call");
+    await expect.poll(() => soundCount(page, "start", true)).toBe(1);
     expect(await soundCount(other, "start", true)).toBe(0);
     await other.getByRole("button", { name: "Profile and settings" }).click();
     await other.getByRole("button", { name: "Sounds off" }).click();
@@ -139,12 +143,28 @@ test("alert mute persists, and enabling it during a voice invite rings until dec
     await other.getByRole("button", { name: "Close dialog" }).click();
     await other.getByRole("button", { name: "Decline" }).click();
     await expect.poll(() => soundCount(other, "stop", true)).toBe(1);
+    await expect.poll(() => soundCount(page, "stop", true)).toBe(1);
     await expect(page.getByRole("region", { name: "Voice call" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Conversation members" }).click();
+    await page.getByRole("button", { name: "Sounds on" }).click();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("button", { name: "Start video call" }).click();
+    await expect(other.getByRole("region", { name: "Video call" })).toContainText("Incoming video call");
+    expect(await soundCount(page, "start", true)).toBe(1);
+    await page.getByRole("button", { name: "Conversation members" }).click();
+    await page.getByRole("button", { name: "Sounds off" }).click();
+    await expect.poll(() => soundCount(page, "start", true)).toBe(2);
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("button", { name: "Leave call" }).click();
+    await expect.poll(() => soundCount(page, "stop", true)).toBe(2);
+    await expect(other.getByRole("region", { name: "Video call" })).toHaveCount(0);
   } finally { await context.close(); }
 });
 
 test("three people join a group video call", async ({ page, browser }, info) => {
   test.setTimeout(90000);
+  await instrumentAudio(page.context());
   const bobContext = await browser.newContext(info.project.use);
   const eveContext = await browser.newContext(info.project.use);
   const bob = await bobContext.newPage();
@@ -165,7 +185,9 @@ test("three people join a group video call", async ({ page, browser }, info) => 
     await page.getByRole("button", { name: "Start video call" }).click();
     await expect(bob.getByRole("region", { name: "Video call" })).toContainText("Incoming video call");
     await expect(eve.getByRole("region", { name: "Video call" })).toContainText("Incoming video call");
+    await expect.poll(() => soundCount(page, "start", true)).toBe(1);
     await bob.getByRole("button", { name: "Join call" }).click();
+    await expect.poll(() => soundCount(page, "stop", true)).toBe(1);
     await eve.getByRole("button", { name: "Join call" }).click();
     for (const participant of [page, bob, eve]) {
       await expect(participant.getByRole("region", { name: "Video call" })).toContainText("3 in call");
@@ -176,8 +198,12 @@ test("three people join a group video call", async ({ page, browser }, info) => 
     }
     await eve.getByRole("button", { name: "Leave call" }).click();
     await expect(page.getByRole("region", { name: "Video call" })).toContainText("2 in call");
-    await page.getByRole("button", { name: "Leave call" }).click();
+    expect(await soundCount(page, "start", true)).toBe(1);
     await bob.getByRole("button", { name: "Leave call" }).click();
+    await expect(page.getByRole("region", { name: "Video call" })).toContainText("1 in call");
+    await page.waitForTimeout(300);
+    expect(await soundCount(page, "start", true)).toBe(1);
+    await page.getByRole("button", { name: "Leave call" }).click();
   } finally { await bobContext.close(); await eveContext.close(); }
 });
 

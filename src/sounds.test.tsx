@@ -76,19 +76,32 @@ describe("sound alerts", () => {
     expect(await new SoundController().unlock()).toBe(false);
   });
   it("does not start an obsolete ringtone when an interrupted context resumes", async () => {
-    let finishResume!: () => void;
+    const pending: (() => void)[] = [];
     class Suspended extends FakeContext {
       state = "suspended";
-      resume() { return new Promise<void>((resolve) => { finishResume = () => { this.state = "running"; resolve(); }; }); }
+      resume() { return new Promise<void>((resolve) => { pending.push(() => { this.state = "running"; resolve(); }); }); }
     }
     vi.stubGlobal("AudioContext", Suspended);
     const sound = new SoundController();
     const unlocking = sound.unlock();
     sound.startRinging();
     sound.stopRinging();
-    finishResume();
+    pending.forEach((resolve) => resolve());
     expect(await unlocking).toBe(true);
+    await Promise.resolve();
     expect(FakeContext.instances[0].sources.filter((s) => s.loop)).toHaveLength(0);
+    sound.dispose();
+  });
+  it("resumes an interrupted, previously unlocked context before ringing", async () => {
+    const sound = new SoundController();
+    await sound.unlock();
+    const context = FakeContext.instances[0];
+    context.state = "suspended";
+    sound.startRinging();
+    await Promise.resolve();
+    expect(context.sources.filter((source) => source.loop && source.started)).toHaveLength(1);
+    sound.stopRinging();
+    expect(context.sources.filter((source) => source.loop)[0].stopped).toBe(true);
     sound.dispose();
   });
   it("lets a user mute alerts and keeps the choice after remount", () => {

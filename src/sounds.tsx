@@ -92,7 +92,20 @@ export class SoundController {
   private playRingtone() {
     if (!this.ringing) this.ringing = this.source("ring", true);
   }
-  startRinging() { this.ringWanted = true; this.playRingtone(); }
+  startRinging() {
+    this.ringWanted = true;
+    this.playRingtone();
+    const context = this.context;
+    // A mobile browser may interrupt audio when microphone capture starts.
+    // Resume only an existing, user-unlocked context, and never play a stale ring.
+    if (this.enabled && context && context.state !== "running" && context.state !== "closed") {
+      try {
+        void context.resume().then(() => {
+          if (this.context === context && this.enabled && this.ringWanted && context.state === "running") this.playRingtone();
+        }).catch(() => {});
+      } catch { /* browser may deny audio until the next gesture */ }
+    }
+  }
   stopRinging() {
     this.ringWanted = false;
     if (this.ringing) {
@@ -181,7 +194,7 @@ export function SoundSettings() {
   return (
     <section aria-labelledby="sound-heading" className="mb-6 rounded-xl border border-line bg-soft p-4">
       <h3 id="sound-heading" className="mb-2">Sound alerts</h3>
-      <p className="muted">Hear a pop for new messages and a ringtone for incoming calls while CircleChat is open. Your choice stays on this browser.</p>
+      <p className="muted">Hear a pop for new messages and ringing for incoming and outgoing calls while CircleChat is open. Your choice stays on this browser.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={enabled} onClick={() => { setEnabled(!enabled); setNotice(""); }}
           className="rounded-xl border border-line bg-surface px-3 py-2 text-sm font-semibold">Sounds {enabled ? "on" : "off"}</button>

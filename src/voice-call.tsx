@@ -50,7 +50,10 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [status, setStatus] = useState("");
+  const [outgoingRinging, setOutgoingRinging] = useState(false);
   const runtime = useRef<Runtime | null>(null);
+  const outgoingRingId = useRef<string | null>(null);
+  const latestStates = useRef(new Map<string, CallState>());
   const entering = useRef(false);
   const pendingStream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
@@ -65,6 +68,8 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
     const call = runtime.current;
     if (!call) return;
     runtime.current = null;
+    outgoingRingId.current = null;
+    setOutgoingRinging(false);
     if (notify && currentSocket.current?.connected)
       currentSocket.current.emit("call:leave", { callId: call.callId });
     for (const pc of call.peers.values()) pc.close();
@@ -100,7 +105,11 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
     };
     pc.onconnectionstatechange = () => {
       if (runtime.current !== call) return;
-      if (pc.connectionState === "connected") setStatus("Connected");
+      if (pc.connectionState === "connected") {
+        outgoingRingId.current = null;
+        setOutgoingRinging(false);
+        setStatus("Connected");
+      }
       else if (pc.connectionState === "failed") setStatus("A connection failed. Leave and rejoin to try again.");
       else if (pc.connectionState === "disconnected") setStatus("Connection interrupted. Reconnecting…");
     };
@@ -165,13 +174,17 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
       joined = response.value.callId;
       if (!isCurrent()) throw new Error("Call cancelled");
       if ((response.value.media || "audio") !== media) throw new Error("Call type changed. Please try again.");
+      const latest = latestStates.current.get(conversationId);
+      const participants = latest?.active && latest.callId === joined ? latest.participants : response.value.participants;
       const call: Runtime = {
-        callId: joined, conversationId, participants: response.value.participants, media: response.value.media || "audio",
+        callId: joined, conversationId, participants, media: response.value.media || "audio",
         local: stream, config: { iceServers: config.iceServers },
         peers: new Map(), queued: new Map(),
       };
       pendingStream.current = null;
       runtime.current = call;
+      outgoingRingId.current = !callId && participants.length === 1 ? joined : null;
+      setOutgoingRinging(outgoingRingId.current === joined);
       for (const event of bufferedSignals.current.filter((event) => event.callId === joined))
         await receive(event);
       bufferedSignals.current = [];
@@ -212,10 +225,10 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
   }
 
   useEffect(() => {
-    if (incoming && !session) sounds.startRinging();
+    if ((incoming && !session) || (session && outgoingRinging)) sounds.startRinging();
     else sounds.stopRinging();
     return () => sounds.stopRinging();
-  }, [incoming?.callId, session?.callId, sounds]);
+  }, [incoming?.callId, session?.callId, outgoingRinging, sounds]);
 
   useEffect(() => {
     if (!socket) return;
@@ -223,8 +236,14 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
       if (!runtime.current && !entering.current) setIncoming({ ...invite, media: invite.media || "audio" });
     };
     const onChanged = (state: CallState) => {
+      if (state.active) latestStates.current.set(state.conversationId, state);
+      else latestStates.current.delete(state.conversationId);
       if (state.conversationId === selectedRef.current) setAvailable(state);
       if (runtime.current?.callId === state.callId) {
+        if (state.participants.length > 1 && outgoingRingId.current === state.callId) {
+          outgoingRingId.current = null;
+          setOutgoingRinging(false);
+        }
         setSession({ callId: state.callId!, conversationId: state.conversationId, participants: state.participants, media: state.media || "audio" });
         setStatus(state.participants.length > 1
           ? [...runtime.current.peers.values()].some((pc) => pc.connectionState === "connected") ? "Connected" : "Connecting…"
@@ -262,6 +281,7 @@ export function useVoiceCalls(socket: Socket | null, selected: string, me: strin
       entering.current = false;
       pendingStream.current?.getTracks().forEach((track) => track.stop());
       pendingStream.current = null;
+      latestStates.current.clear();
       bufferedSignals.current = []; finish(false); setIncoming(null); setAvailable(null);
     };
     socket.on("call:invite", onInvite);

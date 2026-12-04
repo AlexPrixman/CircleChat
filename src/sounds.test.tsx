@@ -35,14 +35,40 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("sound alerts", () => {
-  it("generates a short non-silent pop and a ringtone with a quiet gap", () => {
+  it("generates a short non-silent notification pop", () => {
     const context = new FakeContext() as unknown as AudioContext;
     const pop = makeSound(context, "pop").getChannelData(0);
-    const ring = makeSound(context, "ring").getChannelData(0);
     expect(pop.length).toBeLessThan(0.2 * context.sampleRate);
     expect(pop.some((x) => Math.abs(x) > 0.01)).toBe(true);
-    expect(ring.some((x) => Math.abs(x) > 0.01)).toBe(true);
-    expect(ring.slice(-1000).every((x) => x === 0)).toBe(true);
+  });
+  it.each([44100, 48000])("generates a safe phone-style double ring at %i Hz", (sampleRate) => {
+    const context = new FakeContext();
+    context.sampleRate = sampleRate;
+    const ring = makeSound(context as unknown as AudioContext, "ring").getChannelData(0);
+    const peak = (from: number, to: number) => ring.slice(from * sampleRate, to * sampleRate)
+      .reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    const magnitude = (frequency: number) => {
+      let real = 0;
+      let imaginary = 0;
+      const start = 0.1 * sampleRate;
+      const end = 0.4 * sampleRate;
+      for (let i = start; i < end; i++) {
+        const phase = 2 * Math.PI * frequency * i / sampleRate;
+        real += ring[i] * Math.cos(phase);
+        imaginary += ring[i] * Math.sin(phase);
+      }
+      return 2 * Math.hypot(real, imaginary) / (end - start);
+    };
+    expect(ring.length).toBe(3 * sampleRate);
+    expect(peak(0.1, 0.4)).toBeGreaterThan(0.1);
+    expect(peak(0.52, 0.65)).toBe(0);
+    expect(peak(0.75, 1.05)).toBeGreaterThan(0.1);
+    expect(peak(1.2, 3)).toBe(0);
+    expect(peak(0, 3)).toBeLessThan(0.23);
+    expect(magnitude(440)).toBeCloseTo(0.11, 2);
+    expect(magnitude(480)).toBeCloseTo(0.11, 2);
+    expect(ring[0]).toBe(0);
+    expect(ring[ring.length - 1]).toBe(0);
   });
   it("plays a pop, loops one ringtone, and stops it when the call ends or sounds are muted", async () => {
     const sound = new SoundController();

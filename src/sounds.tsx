@@ -11,7 +11,7 @@ function savedPreference() {
 
 // Synthesizing the sounds avoids format/codec differences and external requests.
 export function makeSound(context: AudioContext, kind: SoundKind) {
-  const length = kind === "pop" ? 0.16 : 2.8;
+  const length = kind === "pop" ? 0.16 : 3;
   const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * length), context.sampleRate);
   const samples = buffer.getChannelData(0);
   for (let i = 0; i < samples.length; i++) {
@@ -21,11 +21,13 @@ export function makeSound(context: AudioContext, kind: SoundKind) {
       samples[i] = 0.25 * envelope * Math.sin(2 * Math.PI * (760 * t - 1300 * t * t));
     } else {
       let sample = 0;
-      for (const offset of [0.02, 0.38]) {
+      // A gently faded, dual-frequency double ring, followed by a pause.
+      // This is an original phone-style tone, not a recording from another app.
+      for (const offset of [0.02, 0.68]) {
         const age = t - offset;
-        if (age >= 0 && age < 0.32) {
-          const envelope = Math.min(age / 0.012, 1) * Math.exp(-age * 9);
-          sample += 0.14 * envelope * (Math.sin(2 * Math.PI * 660 * age) + 0.5 * Math.sin(2 * Math.PI * 880 * age));
+        if (age >= 0 && age < 0.48) {
+          const envelope = Math.min(age / 0.02, 1) * Math.min((0.48 - age) / 0.04, 1);
+          sample += 0.11 * envelope * (Math.sin(2 * Math.PI * 440 * age) + Math.sin(2 * Math.PI * 480 * age));
         }
       }
       samples[i] = sample;
